@@ -1,0 +1,58 @@
+ebook-hengpai/SKILL.md
+  s_23046fd7684d6f::t_51240dffcae2a5 8,12
+web/src/epub.js
+  s_23046fd7684d6f::t_f376d19f2d8bd4 24-28,57-60,182,211-231,250,253,257-258,269,272-287,344,410-419,462,493,502
+ebook-hengpai/scripts/epub_core.py
+  s_23046fd7684d6f::t_1d0d845241c6dd 32,165-172,174,178-180,184-203,226-231,244-245,248-252,320-322,383-387,390-393,457,469,514,521,539
+  s_23046fd7684d6f::t_92895430b88659 173,175-177,247,319
+  s_23046fd7684d6f::t_a126be4eef24bb 33-36,181-183,232-243,246,388-389,533-534
+  s_cad42ea11d8a7c::t_e79891df6b57ea 253
+README.md
+  s_23046fd7684d6f::t_43a1ff9bfcf157 9,35
+web/index.html
+  s_23046fd7684d6f::t_43a1ff9bfcf157 42,64
+tests/test_conversion.py
+  s_23046fd7684d6f::t_09997131bd4628 173-174,177
+  s_23046fd7684d6f::t_9e4f6e6d13a8ca 31,41,66-67,195-199
+  s_23046fd7684d6f::t_7bcf1034c02a5c 22-26,39,42-48,64,76,101-102,141,148,169-172,175,178-194
+  s_23046fd7684d6f::t_65474a4ae9d732 40,176
+  s_23046fd7684d6f::t_e74b8c7fa3ffd7 27-28
+  s_cad42ea11d8a7c::t_b23bd86b0c3fb1 200
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.7",
+  "base_commit_sha": "18fac24ad7bc84979cc4cc75b0bed24972c62794",
+  "prompts": {},
+  "sessions": {
+    "s_23046fd7684d6f": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a25460-fe3e-73d3-9343-95bc2a5e8dca",
+        "model": "gpt-6.2-sol"
+      },
+      "human_author": "unknown"
+    },
+    "s_cad42ea11d8a7c": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a21bed-d565-7db1-9500-3841641459ee",
+        "model": "gpt-6.2-sol"
+      },
+      "human_author": "unknown"
+    }
+  },
+  "trace_turns": {
+    "t_09997131bd4628": 1,
+    "t_1d0d845241c6dd": 1,
+    "t_43a1ff9bfcf157": 2,
+    "t_51240dffcae2a5": 2,
+    "t_65474a4ae9d732": 1,
+    "t_7bcf1034c02a5c": 1,
+    "t_92895430b88659": 1,
+    "t_9e4f6e6d13a8ca": 1,
+    "t_a126be4eef24bb": 1,
+    "t_e74b8c7fa3ffd7": 1,
+    "t_f376d19f2d8bd4": 2
+  }
+}
