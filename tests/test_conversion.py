@@ -19,9 +19,16 @@ NCX = "{http://www.daisy.org/z3986/2005/ncx/}"
 PNG = base64.b64decode(
     "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMB/6F5lP8AAAAASUVORK5CYII="
 )
+FIXED_PROPERTIES = "rendition:layout-pre-paginated rendition:spread-none rendition:page-spread-center"
+ILLUSTRATION = """<html xmlns="http://www.w3.org/1999/xhtml" xml:lang="zh-TW">
+  <head><title>插畫</title><meta name="viewport" content="width=600, height=800"/></head>
+  <body><img src="../Images/cover.png" alt="插畫"/></body></html>"""
+SVG_ILLUSTRATION = """<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 600 800">
+  <title>插畫</title><style>image { opacity: 1; }</style>
+  <image href="../Images/cover.png" width="600" height="800"/></svg>"""
 
 
-def make_epub(path, version="3.0", *, fixed=False, drm=False):
+def make_epub(path, version="3.0", *, fixed=False, drm=False, illustration=None, linear_chapters=True):
     epub3 = version == "3.0"
     nav_properties = ' properties="nav"' if epub3 else ""
     nav_type = ' epub:type="toc"' if epub3 else ""
@@ -29,6 +36,16 @@ def make_epub(path, version="3.0", *, fixed=False, drm=False):
     progression = ' page-progression-direction="rtl"' if epub3 else ""
     modified = '<meta property="dcterms:modified">2026-01-01T00:00:00Z</meta>' if epub3 else ""
     layout = '<meta property="rendition:layout">pre-paginated</meta>' if fixed else ""
+    leading_spread = ' properties="page-spread-right"' if epub3 else ""
+    following_spread = ' properties="rendition:page-spread-left"' if epub3 else ""
+    chapter_linear = "" if linear_chapters else ' linear="no"'
+    illustration_item = illustration_ref = ""
+    if illustration:
+        extension, contents = illustration
+        media = "image/svg+xml" if extension == "svg" else "application/xhtml+xml"
+        illustration_path = f"Text/illustration.{extension}"
+        illustration_item = f'<item id="illustration" href="{illustration_path}" media-type="{media}"/>'
+        illustration_ref = f'<itemref idref="illustration" properties="{FIXED_PROPERTIES}"/>'
     container = """<container xmlns="urn:oasis:names:tc:opendocument:xmlns:container" version="1.0">
       <rootfiles><rootfile full-path="OEBPS/content.opf" media-type="application/oebps-package+xml"/></rootfiles>
     </container>"""
@@ -44,8 +61,10 @@ def make_epub(path, version="3.0", *, fixed=False, drm=False):
         <item id="ncx" href="toc.ncx" media-type="application/x-dtbncx+xml"/>
         <item id="css" href="style.css" media-type="text/css"/>
         <item id="cover" href="Images/cover.png" media-type="image/png"{cover_properties}/>
+        {illustration_item}
       </manifest>
-      <spine toc="ncx"{progression}><itemref idref="one"/><itemref idref="two"/></spine>
+      <spine toc="ncx"{progression}><itemref idref="one"{leading_spread}{chapter_linear}/>{illustration_ref}
+        <itemref idref="two"{following_spread}{chapter_linear}/></spine>
     </package>"""
     ncx = """<ncx xmlns="http://www.daisy.org/z3986/2005/ncx/" version="2005-1" xml:lang="zh-TW">
       <head><meta name="dtb:uid" content="urn:example:hengpai-test"/>
@@ -54,7 +73,7 @@ def make_epub(path, version="3.0", *, fixed=False, drm=False):
       <docTitle><text>練習冊</text></docTitle><navMap><navPoint id="n1" playOrder="1">
         <navLabel><text>第一節</text></navLabel><content src="Text/first%20page.xhtml#first"/>
       </navPoint></navMap></ncx>"""
-    chapter = """<html xmlns="http://www.w3.org/1999/xhtml" xml:lang="zh-TW" lang="zh-TW" dir="rtl">
+    chapter = """<html xmlns="http://www.w3.org/1999/xhtml" xml:lang="zh-TW" lang="zh-TW" dir="rtl" class="vrtl chapter">
       <head><title>第一節</title><link rel="stylesheet" type="text/css" href="../style.css"/>
         <style type="text/css">.scene { -webkit-writing-mode: vertical-rl; }</style></head>
       <body><h1 id="first">第一節</h1><p class="scene" style="writing-mode: vertical-rl">「滑鼠」在電腦旁。</p>
@@ -79,6 +98,8 @@ def make_epub(path, version="3.0", *, fixed=False, drm=False):
         archive.writestr("OEBPS/Text/second.xhtml", second)
         archive.writestr("OEBPS/style.css", css)
         archive.writestr("OEBPS/Images/cover.png", PNG)
+        if illustration:
+            archive.writestr(f"OEBPS/{illustration_path}", contents)
         if drm:
             archive.writestr("META-INF/encryption.xml", """<encryption xmlns="urn:oasis:names:tc:opendocument:xmlns:container">
               <EncryptedData xmlns="http://www.w3.org/2001/04/xmlenc#">
@@ -117,12 +138,14 @@ class ConversionTest(unittest.TestCase):
             self.assertEqual(package.get("version"), version)
             self.assertEqual([e.get("idref") for e in spine], ["one", "two"])
             self.assertEqual(spine.get("page-progression-direction", "ltr"), "ltr")
+            self.assertFalse(any(e.get("properties") for e in spine))
             self.assertEqual(package.find(".//" + DC + "title").text, "练习册")
             self.assertRegex(package.find(".//" + DC + "language").text, r"^zh-(Hans|CN)")
             chapter = archive.read("OEBPS/Text/first page.xhtml").decode("utf-8")
             self.assertNotIn("vertical-rl", chapter)
             page = ET.fromstring(chapter)
             self.assertEqual(page.get("dir", "ltr"), "ltr")
+            self.assertEqual(page.get("class").split(), ["hltr", "chapter"])
             self.assertIn("“滑鼠”在电脑旁。", "".join(page.itertext()))
             self.assertEqual(page.find(f".//{HTML}p[@lang='en']").text, "An English sentence.")
             self.assertEqual(page.find(f".//{HTML}a").get("href"), "second.xhtml#later")
@@ -142,6 +165,38 @@ class ConversionTest(unittest.TestCase):
 
     def test_epub2(self):
         self.assert_converts("2.0")
+
+    def test_preserves_image_only_fixed_illustrations(self):
+        for extension, contents in (("xhtml", ILLUSTRATION), ("svg", SVG_ILLUSTRATION)):
+            with self.subTest(extension=extension):
+                make_epub(self.source, illustration=(extension, contents))
+                output = self.workspace / f"converted-{extension}.epub"
+                result = self.run_cli(output=output)
+                self.assertEqual(result.returncode, 0, result.stderr + result.stdout)
+                self.assertIn("图中的文字仍为原样", result.stderr)
+                with ZipFile(output) as archive:
+                    self.assertEqual(archive.read(f"OEBPS/Text/illustration.{extension}"), contents.encode("utf-8"))
+                    self.assertEqual(archive.read("OEBPS/Images/cover.png"), PNG)
+                    package = ET.fromstring(archive.read("OEBPS/content.opf"))
+                    spine = package.find(OPF + "spine")
+                    self.assertEqual(spine.get("page-progression-direction"), "ltr")
+                    self.assertEqual([e.get("idref") for e in spine], ["one", "illustration", "two"])
+                    self.assertEqual([e.get("properties") for e in spine], [None, FIXED_PROPERTIES, None])
+
+    def test_rejects_text_bearing_fixed_pages(self):
+        for extension, contents in (
+            ("xhtml", ILLUSTRATION.replace("</body>", "<p>這是正文。</p></body>")),
+            ("svg", SVG_ILLUSTRATION.replace("</svg>", "<text>這是正文。</text></svg>")),
+        ):
+            with self.subTest(extension=extension):
+                make_epub(self.source, illustration=(extension, contents))
+                self.assertNotEqual(self.run_cli().returncode, 0)
+                self.assertFalse(self.output.exists())
+
+    def test_rejects_fixed_spine_with_only_nonlinear_reflowable_items(self):
+        make_epub(self.source, illustration=("xhtml", ILLUSTRATION), linear_chapters=False)
+        self.assertNotEqual(self.run_cli().returncode, 0)
+        self.assertFalse(self.output.exists())
 
     def test_quote_and_terminology_switches(self):
         make_epub(self.source)

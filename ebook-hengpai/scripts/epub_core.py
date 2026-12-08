@@ -29,6 +29,11 @@ ENC = "{http://www.w3.org/2001/04/xmlenc#}"
 XML_LANG = "{http://www.w3.org/XML/1998/namespace}lang"
 LANGUAGE = "zh-Hans-CN"
 MIMETYPE = b"application/epub+zip"
+FIXED_LAYOUT = "rendition:layout-pre-paginated"
+SIDE_SPREADS = {
+    "page-spread-right", "page-spread-left",
+    "rendition:page-spread-right", "rendition:page-spread-left",
+}
 
 FONT_OBFUSCATION = {
     "http://www.idpf.org/2008/embedding",
@@ -157,7 +162,45 @@ def _check_encryption(archive: ZipFile, files: set[str]) -> None:
             raise EpubError("EPUB 含加密内容，请使用无 DRM 版本")
 
 
-def _check_layout(archive: ZipFile, package: etree._Element, files: set[str]) -> None:
+def _image_only_page(root: etree._Element) -> bool:
+    if root.tag == HTML + "html":
+        page = root.find(HTML + "body")
+    else:
+        page = root if root.tag == SVG + "svg" else None
+    if page is None:
+        return False
+
+    # Styles and SVG accessibility metadata are not displayed on the page.
+    text = page.xpath(
+        ".//text()[not(ancestor::svg:title or ancestor::svg:desc or ancestor::svg:metadata"
+        " or ancestor::svg:style or ancestor::html:style)]",
+        namespaces={"svg": "http://www.w3.org/2000/svg", "html": "http://www.w3.org/1999/xhtml"},
+    )
+    if any(part.strip() for part in text):
+        return False
+    embedded_content = {HTML + name for name in (
+        "script", "iframe", "object", "embed", "video", "audio", "canvas", "input", "textarea",
+    )} | {SVG + "script", SVG + "foreignObject"}
+    if any(node.tag in embedded_content for node in page.iter()):
+        return False
+
+    svg_artwork = {SVG + name for name in (
+        "image", "path", "rect", "circle", "ellipse", "polygon", "polyline", "line", "use",
+    )}
+    return any(
+        node.tag in svg_artwork or node.tag == HTML + "img" and node.get("src")
+        for node in page.iter()
+    )
+
+
+def _check_layout(
+    archive: ZipFile,
+    opf_name: str,
+    package: etree._Element,
+    spine: etree._Element,
+    files: set[str],
+    resources: dict[str, str],
+) -> set[str]:
     metadata = package.find(OPF + "metadata")
     for meta in metadata.findall(OPF + "meta"):
         if (
@@ -167,9 +210,6 @@ def _check_layout(archive: ZipFile, package: etree._Element, files: set[str]) ->
             and meta.get("content", "").lower() in {"true", "fixed-layout", "comic"}
         ):
             raise EpubError("固定版式 EPUB 需要人工重排，无法直接转为横排")
-    for item in package.findall("./" + OPF + "spine/" + OPF + "itemref"):
-        if "rendition:layout-pre-paginated" in item.get("properties", "").split():
-            raise EpubError("EPUB 含固定版式页，无法直接转为横排")
     for name in (
         "META-INF/com.apple.ibooks.display-options.xml",
         "META-INF/com.kobobooks.display-options.xml",
@@ -182,6 +222,34 @@ def _check_layout(archive: ZipFile, package: etree._Element, files: set[str]) ->
             for option in root.iter()
         ):
             raise EpubError("固定版式 EPUB 需要人工重排，无法直接转为横排")
+
+    itemrefs = spine.findall(OPF + "itemref")
+    fixed_refs = [ref for ref in itemrefs if FIXED_LAYOUT in ref.get("properties", "").split()]
+    if not fixed_refs:
+        return set()
+
+    manifest = package.find(OPF + "manifest")
+    paths_by_id = {
+        item.get("id"): _local_path(opf_name, item.get("href"))
+        for item in manifest.findall(OPF + "item")
+    }
+    if not any(
+        ref not in fixed_refs
+        and ref.get("linear") != "no"
+        and resources.get(paths_by_id.get(ref.get("idref"))) == "application/xhtml+xml"
+        for ref in itemrefs
+    ):
+        raise EpubError("固定版式 EPUB 需要人工重排，无法直接转为横排")
+
+    fixed_pages = set()
+    for ref in fixed_refs:
+        path = paths_by_id.get(ref.get("idref"))
+        if path is None or resources.get(path) not in {"application/xhtml+xml", "image/svg+xml"}:
+            raise EpubError("EPUB 含无法保留的固定版式页")
+        if not _image_only_page(_parse_xml(archive.read(path), path)):
+            raise EpubError("EPUB 含非纯图片固定版式页，需要人工重排")
+        fixed_pages.add(path)
+    return fixed_pages
 
 
 class _Conversion:
@@ -248,6 +316,10 @@ class _Conversion:
             if version.startswith("3") or "lang" in root.attrib:
                 root.set("lang", language)
             root.set("dir", "ltr")
+            # Japanese EPUB styles use these classes for direction-dependent spacing.
+            classes = root.get("class", "").split()
+            if "vrtl" in classes:
+                root.set("class", " ".join("hltr" if name == "vrtl" else name for name in classes))
         self.content(root)
         if root.tag == HTML + "html":
             head = root.find(HTML + "head")
@@ -308,6 +380,17 @@ class _Conversion:
         if version.startswith("3"):
             package.set(XML_LANG, _normalize_language(package.get(XML_LANG) or LANGUAGE))
             package.set("dir", "ltr")
+            if spine.get("page-progression-direction") == "rtl":
+                for ref in spine.findall(OPF + "itemref"):
+                    properties = ref.get("properties", "").split()
+                    if FIXED_LAYOUT in properties:
+                        continue
+                    if SIDE_SPREADS.intersection(properties):
+                        remaining = [value for value in properties if value not in SIDE_SPREADS]
+                        if remaining:
+                            ref.set("properties", " ".join(remaining))
+                        else:
+                            ref.attrib.pop("properties")
             spine.set("page-progression-direction", "ltr")
         else:
             # EPUB 2 uses the default LTR progression and has no spine direction attribute.
@@ -371,6 +454,7 @@ def _export(
     package: etree._Element,
     resources: dict[str, str],
     version: str,
+    fixed_pages: set[str],
 ) -> None:
     destination.writestr("mimetype", MIMETYPE, compress_type=ZIP_STORED)
     for entry in archive.infolist():
@@ -382,7 +466,7 @@ def _export(
             destination.writestr(name, _xml_bytes(package))
         elif media == "text/css":
             destination.writestr(name, conversion.css_bytes(archive.read(entry)))
-        elif media in DOCUMENT_TYPES:
+        elif media in DOCUMENT_TYPES and name not in fixed_pages:
             root = _parse_xml(archive.read(entry), name)
             if media == "application/xhtml+xml":
                 conversion.xhtml(root, version)
@@ -427,14 +511,14 @@ def convert_epub(
         spine = package.find(OPF + "spine")
         if spine is None or not len(spine):
             raise EpubError("EPUB 包缺少阅读顺序")
-        _check_layout(archive, package, files)
+        fixed_pages = _check_layout(archive, opf_name, package, spine, files, resources)
         conversion.package(package, spine, version)
 
         with NamedTemporaryFile(dir=output.parent, suffix=".epub.tmp", delete=False) as draft:
             draft_path = Path(draft.name)
         try:
             with ZipFile(draft_path, "w", compression=ZIP_DEFLATED) as destination:
-                _export(archive, destination, conversion, opf_name, package, resources, version)
+                _export(archive, destination, conversion, opf_name, package, resources, version, fixed_pages)
             with ZipFile(draft_path) as written:
                 invalid = written.testzip()
                 if invalid is not None:
@@ -446,11 +530,13 @@ def convert_epub(
             draft_path.unlink(missing_ok=True)
 
     warnings = []
+    if fixed_pages:
+        warnings.append("封面或插图等固定版式图片页已保留，图中的文字仍为原样。")
     if not conversion.counts["body_content"]:
         warnings.append("未检测到 XHTML 正文文字，图片内的文字没有转换")
     return {
         "epub_version": version,
-        "content_documents": conversion.counts["content_documents"],
+        "content_documents": conversion.counts["content_documents"] + len(fixed_pages),
         "spine_items": len(spine),
         "images": sum(media.startswith("image/") for media in resources.values()),
         "converted_text_nodes": conversion.counts["converted_text_nodes"],

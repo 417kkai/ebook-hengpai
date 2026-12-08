@@ -21,6 +21,11 @@ const FONT_OBFUSCATION = new Set([
   'http://ns.adobe.com/pdf/enc#RC',
 ]);
 const DOCUMENT_TYPES = new Set(['application/xhtml+xml', 'application/x-dtbncx+xml', 'image/svg+xml']);
+const FIXED_LAYOUT = 'rendition:layout-pre-paginated';
+const SIDE_SPREADS = new Set(['page-spread-left', 'page-spread-right', 'rendition:page-spread-left', 'rendition:page-spread-right']);
+const EMBEDDED_CONTENT = new Set(['script', 'foreignObject', 'iframe', 'object', 'embed', 'video', 'audio', 'canvas', 'input', 'textarea']);
+const NON_RENDERED_CONTENT = new Set(['style', 'title', 'desc', 'metadata']);
+const SVG_ARTWORK = new Set(['image', 'path', 'rect', 'circle', 'ellipse', 'line', 'polygon', 'polyline', 'use']);
 const HUMAN_ATTRIBUTES = ['alt', 'title', 'aria-label', 'aria-description', 'summary'];
 const DC_ELEMENTS = new Set(['title', 'creator', 'subject', 'description', 'publisher', 'contributor', 'coverage', 'rights']);
 const TEXT_META = new Set(['belongs-to-collection', 'file-as', 'alternate-script']);
@@ -47,6 +52,10 @@ function children(element, namespace, name) {
 
 function first(element, namespace, name) {
   return children(element, namespace, name)[0];
+}
+
+function properties(element) {
+  return (element.getAttribute('properties') || '').trim().split(/\s+/u).filter(Boolean);
 }
 
 function pathIsUnsafe(path) {
@@ -170,7 +179,7 @@ function serializeXml(doc) {
   return '<?xml version="1.0" encoding="UTF-8"?>\n' + result;
 }
 
-async function checkProtection(entries, packageElement, metadata, spine) {
+async function checkProtection(entries, packageElement, metadata) {
   const encryption = entries.get('META-INF/encryption.xml');
   if (encryption) {
     const xml = parseXml(await readText(encryption));
@@ -185,9 +194,7 @@ async function checkProtection(entries, packageElement, metadata, spine) {
     && element.textContent.trim() === 'pre-paginated';
   const legacyFixed = (element) => ['fixed-layout', 'book-type'].includes(element.getAttribute('name'))
     && ['true', 'fixed-layout', 'comic'].includes(element.getAttribute('content')?.toLowerCase());
-  const itemFixed = (element) => element.getAttribute('properties')?.split(/\s+/u).includes('rendition:layout-pre-paginated');
   if (children(metadata, OPF_NS, 'meta').some((element) => fixedLayout(element) || legacyFixed(element))
-    || children(spine, OPF_NS, 'itemref').some(itemFixed)
     || packageElement.getAttribute('fixed-layout') === 'true') {
     throw new EpubError('这本 EPUB 使用固定版式，需要使用可重排的版本。');
   }
@@ -199,6 +206,27 @@ async function checkProtection(entries, packageElement, metadata, spine) {
       throw new EpubError('这本 EPUB 使用固定版式，需要使用可重排的版本。');
     }
   }
+}
+
+function imageOnlyPage(doc) {
+  const root = doc.documentElement;
+  const body = root.namespaceURI === SVG_NS && root.localName === 'svg' ? root : first(root, XHTML_NS, 'body');
+  if (!body) return false;
+  let hasArtwork = false;
+  const pending = [body];
+  while (pending.length) {
+    const node = pending.pop();
+    if (node.nodeType === 3 || node.nodeType === 4) {
+      if (node.data.trim()) return false;
+      continue;
+    }
+    if (node.nodeType !== 1 || NON_RENDERED_CONTENT.has(node.localName)) continue;
+    if (EMBEDDED_CONTENT.has(node.localName)) return false;
+    if ((node.namespaceURI === XHTML_NS && node.localName === 'img')
+      || (node.namespaceURI === SVG_NS && SVG_ARTWORK.has(node.localName))) hasArtwork = true;
+    for (const child of node.childNodes) pending.push(child);
+  }
+  return hasArtwork;
 }
 
 async function readPackage(entries) {
@@ -219,15 +247,15 @@ async function readPackage(entries) {
   const spine = first(pkg, OPF_NS, 'spine');
   const manifest = first(pkg, OPF_NS, 'manifest');
   if (!metadata || !spine || !manifest) throw new EpubError('电子书缺少书目信息、资源清单或阅读顺序。');
-  await checkProtection(entries, pkg, metadata, spine);
+  await checkProtection(entries, pkg, metadata);
 
   const resources = new Map();
-  const itemIds = new Set();
+  const pathsById = new Map();
   for (const item of children(manifest, OPF_NS, 'item')) {
     const resource = manifestPath(path, item.getAttribute('href') || '');
     const id = item.getAttribute('id');
-    if (!id || itemIds.has(id)) throw new EpubError('电子书资源清单包含缺失或重复的编号。');
-    itemIds.add(id);
+    if (!id || pathsById.has(id)) throw new EpubError('电子书资源清单包含缺失或重复的编号。');
+    pathsById.set(id, resource);
     if (resource === null) continue;
     if (!entries.has(resource) || entries.get(resource).directory || resource === path) {
       throw new EpubError('电子书缺少资源清单引用的文件。');
@@ -238,10 +266,25 @@ async function readPackage(entries) {
     resources.set(resource, item.getAttribute('media-type'));
   }
   const itemrefs = children(spine, OPF_NS, 'itemref');
-  if (!itemrefs.length || itemrefs.some((item) => !itemIds.has(item.getAttribute('idref')))) {
+  if (!itemrefs.length || itemrefs.some((item) => !pathsById.has(item.getAttribute('idref')))) {
     throw new EpubError('电子书的阅读顺序缺少引用的章节。');
   }
-  return { doc, pkg, path, version, metadata, spine, resources };
+  const fixedRefs = itemrefs.filter((item) => properties(item).includes(FIXED_LAYOUT));
+  const fixedPages = new Set();
+  if (fixedRefs.length && !itemrefs.some((item) => !properties(item).includes(FIXED_LAYOUT)
+    && item.getAttribute('linear') !== 'no' && resources.get(pathsById.get(item.getAttribute('idref'))) === 'application/xhtml+xml')) {
+    throw new EpubError('这本 EPUB 的正文使用固定版式，需要使用可重排的版本。');
+  }
+  for (const item of fixedRefs) {
+    const page = pathsById.get(item.getAttribute('idref'));
+    if (fixedPages.has(page)) continue;
+    if (!['application/xhtml+xml', 'image/svg+xml'].includes(resources.get(page))
+      || !imageOnlyPage(parseXml(await readText(entries.get(page)), true))) {
+      throw new EpubError('这本 EPUB 含有无法自动重排的固定版式页面。仅支持保留图片式固定页。');
+    }
+    fixedPages.add(page);
+  }
+  return { doc, pkg, path, version, metadata, spine, resources, fixedPages };
 }
 
 function rewriteCss(source, inline, warnings) {
@@ -298,6 +341,7 @@ function rewriteContent(doc, media, epub3, convertText, warnings) {
   if (isXhtml) {
     const language = languageOf(root);
     root.setAttribute('dir', 'ltr');
+    root.classList.replace('vrtl', 'hltr');
     if (!language || chineseLanguage(language)) {
       root.setAttributeNS(XML_NS, 'xml:lang', LANGUAGE);
       if (epub3 || root.hasAttribute('lang')) root.setAttribute('lang', LANGUAGE);
@@ -363,6 +407,16 @@ function rewritePackage(book, convertText, epub3) {
     const language = languageOf(pkg);
     if (!language || chineseLanguage(language)) pkg.setAttributeNS(XML_NS, 'xml:lang', LANGUAGE);
     pkg.setAttribute('dir', 'ltr');
+    if (spine.getAttribute('page-progression-direction') === 'rtl') {
+      for (const item of children(spine, OPF_NS, 'itemref')) {
+        const current = properties(item);
+        if (current.includes(FIXED_LAYOUT)) continue;
+        const kept = current.filter((name) => !SIDE_SPREADS.has(name));
+        if (kept.length === current.length) continue;
+        if (kept.length) item.setAttribute('properties', kept.join(' '));
+        else item.removeAttribute('properties');
+      }
+    }
     spine.setAttribute('page-progression-direction', 'ltr');
   } else {
     spine.removeAttribute('page-progression-direction');
@@ -405,6 +459,7 @@ export async function convertEpub(file, { keepQuotes = false, mainlandTerms = fa
     const book = await readPackage(entries);
     const epub3 = book.version.startsWith('3.');
     const warnings = new Set();
+    if (book.fixedPages.size) warnings.add('封面或插图等固定版式图片页已保留，图中的文字仍为原样。');
     const locale = mainlandTerms ? 'twp' : 'tw';
     if (!CONVERTERS.has(locale)) CONVERTERS.set(locale, Converter({ from: locale, to: 'cn' }));
     const simplify = CONVERTERS.get(locale);
@@ -435,7 +490,7 @@ export async function convertEpub(file, { keepQuotes = false, mainlandTerms = fa
         await zip.add(name, new TextReader(serializeXml(book.doc)));
       } else if (media === 'text/css') {
         await zip.add(name, new TextReader(rewriteCss(await readText(entry), false, warnings)));
-      } else if (DOCUMENT_TYPES.has(media)) {
+      } else if (DOCUMENT_TYPES.has(media) && !book.fixedPages.has(name)) {
         const doc = parseXml(await readText(entry), true);
         const thisHasText = rewriteContent(doc, media, epub3, convertText, warnings);
         bodyText ||= thisHasText;
@@ -444,6 +499,7 @@ export async function convertEpub(file, { keepQuotes = false, mainlandTerms = fa
       } else {
         const resource = await readEntry(entry);
         await zip.add(name, new BlobReader(resource), { level: entry.compressionMethod === 0 ? 0 : 5 });
+        if (book.fixedPages.has(name)) documents++;
       }
       processed++;
       onProgress(0.08 + (0.9 * processed) / Math.max(1, entries.size - 1));
