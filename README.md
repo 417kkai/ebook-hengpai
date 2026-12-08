@@ -8,12 +8,18 @@
 
 [纸间 · EPUB 在线转换](https://ebook.niannu.icu/)在浏览器内完成转换。网页支持 50 MB 以内、正文可重排的 EPUB，也能保留固定版式的封面和图片插页。可用原创样书试用。AZW3、MOBI 和 PDF 可使用下面的命令行工具处理。
 
+「格式转换」页签使用 Calibre 转换 EPUB、AZW3、MOBI、PDF、TXT 和 DOCX。文件上限为 20 MiB，点击上传转换后才会发送到转换服务。格式转换保留原文，输出排版取决于所选格式。图像型 PDF 需要先做 OCR 才能提取正文。
+
 本地开发需要 Node.js 22.12+ 或 24+。
 
 ```bash
 cd web
 npm ci
 npm run dev
+
+测试网页格式转换时，先安装 Calibre，再从仓库根目录运行 `python web/converter-service/server.py`。若 `ebook-convert` 不在 PATH 上，用 `CALIBRE_EXECUTABLE` 指定完整路径。仅测试简体横排时无需运行该服务。
+
+`render.yaml` 定义了 Render 免费版的 Docker 转换服务。部署时，给 Render 配置随机生成的 `CONVERTER_TOKEN`，并在 Cloudflare Worker 配置相同的 `CONVERTER_TOKEN` 和 Render 服务地址 `CONVERTER_ORIGIN`。通过网站的 `/api/format-convert` 检查服务状态。两个值都仅保存在服务端配置中。
 ```
 
 ## 下载与对照

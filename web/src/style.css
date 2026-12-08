@@ -18,8 +18,8 @@
 *, *::before, *::after { box-sizing: border-box; }
 [hidden] { display: none !important; }
 body { margin: 0; }
-button, input { font: inherit; }
-button, a, input { -webkit-tap-highlight-color: transparent; }
+button, input, select { font: inherit; }
+button, a, input, select { -webkit-tap-highlight-color: transparent; }
 a { color: inherit; text-underline-offset: .24em; }
 button { cursor: pointer; }
 button:disabled { cursor: default; }
@@ -64,6 +64,27 @@ button:disabled { cursor: default; }
   border: solid currentColor;
   border-width: 0 0 1.5px 1.5px;
   background: var(--paper-bg);
+}
+.mode-tabs {
+  display: flex;
+  gap: .5rem;
+  margin-top: 15px;
+}
+.mode-tabs button {
+  min-height: 44px;
+  padding: .5rem .95rem;
+  border: 1px solid transparent;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--quiet);
+  font-size: .9rem;
+  font-weight: 650;
+}
+.mode-tabs button:hover { color: var(--green-dark); background: #edf2ea; }
+.mode-tabs button[aria-selected="true"] {
+  border-color: var(--rule);
+  background: var(--surface);
+  color: var(--green-dark);
 }
 .intro {
   display: grid;
@@ -272,6 +293,39 @@ legend { margin-bottom: .34rem; padding: 0; font: 700 1.33rem/1.5 var(--serif); 
 .instructions h2 { flex: none; font: 700 1.09rem/1.5 var(--serif); }
 .instructions :is(h2, p) { margin: 0; }
 .instructions p { font-size: .88rem; color: var(--quiet); }
+
+.format-intro { padding-block: clamp(28px, 4vw, 50px); }
+.format-intro h1 { font-size: clamp(2rem, 4.4vw, 3.5rem); }
+.format-setting {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  min-height: 53px;
+  padding-block: 4px;
+  border-bottom: 1px solid var(--rule-light);
+  font-size: .94rem;
+}
+.format-setting output { color: var(--quiet); }
+.format-setting select {
+  width: 7em;
+  min-height: 44px;
+  padding: .36rem .48rem;
+  border: 1px solid var(--rule);
+  border-radius: 5px;
+  background: var(--surface);
+  color: var(--ink);
+}
+.format-privacy, .format-service {
+  color: var(--quiet);
+  font-size: .83rem;
+}
+.format-privacy { margin: 16px 0 0; }
+#format-submit { margin-top: 11px; }
+.format-service p { margin: 10px 0 0; }
+.format-service p:empty { display: none; }
+.format-service .text-button { padding-inline: 0; }
+.format-instructions { margin-top: 24px; }
 
 @media (max-width: 820px) {
   .shell { width: min(100% - 64px, 1180px); }

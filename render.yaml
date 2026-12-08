@@ -1,0 +1,12 @@
+services:
+  - type: web
+    name: ebook-hengpai-converter
+    runtime: docker
+    plan: free
+    rootDir: web/converter-service
+    dockerfilePath: ./Dockerfile
+    dockerContext: .
+    autoDeployTrigger: "off"
+    envVars:
+      - key: CONVERTER_TOKEN
+        sync: false
